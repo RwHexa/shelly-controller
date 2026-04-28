@@ -56605,7 +56605,6 @@ rtl.module("MQTTBridge",["System","SysUtils","JS","Web"],function () {
       if (this.FOnStateChange != null) this.FOnStateChange(AState,AInfo);
     };
     this.Create$1 = function () {
-      var RandNum = 0;
       pas.System.TObject.Create.call(this);
       this.FState = $mod.TMQTTState.msDisconnected;
       this.FClientID = "tms-webclient-" + pas.SysUtils.IntToStr(pas.System.Random(99999));
@@ -56621,72 +56620,85 @@ rtl.module("MQTTBridge",["System","SysUtils","JS","Web"],function () {
       this.SetState($mod.TMQTTState.msConnecting,"Verbinde mit " + AHost);
       BrokerURL = "wss://" + AHost + ":" + pas.SysUtils.IntToStr(APort) + "/mqtt";
       var self = this;
+      
           var options = {
-            username:  AUser,
-            password:  APassword,
-            clientId:  self.FClientID,
-            clean:     true,
+            username:        AUser,
+            password:        APassword,
+            clientId:        self.FClientID,
+            clean:           true,
             reconnectPeriod: 5000,
             connectTimeout:  10000
           };
       
-          self.FClient = mqtt.connect(BrokerURL, options);
+          try {
+            self.FClient = mqtt.connect(BrokerURL, options);
+          } catch(e) {
+            self.SetState(3, 'Verbindungsfehler: ' + e.message);
+            return;
+          }
       
-          // ── Verbunden ──
+          // Enum-Werte als Zahlen (msDisconnected=0, msConnecting=1, msConnected=2, msError=3)
           self.FClient.on('connect', function() {
-            self.SetState(
-              pas.MQTTBridge.TMQTTState.msConnected,
-              'Verbunden mit ' + AHost
-            );
+            self.SetState(2, 'Verbunden mit ' + AHost);
           });
       
-          // ── Fehler ──
           self.FClient.on('error', function(err) {
-            self.SetState(
-              pas.MQTTBridge.TMQTTState.msError,
-              'Fehler: ' + err.message
-            );
+            var msg = (err && err.message) ? err.message : String(err);
+            self.SetState(3, 'Fehler: ' + msg);
           });
       
-          // ── Verbindung getrennt ──
           self.FClient.on('close', function() {
-            self.SetState(
-              pas.MQTTBridge.TMQTTState.msDisconnected,
-              'Verbindung getrennt'
-            );
+            self.SetState(0, 'Verbindung getrennt');
           });
       
-          // ── Nachricht empfangen ──
+          self.FClient.on('offline', function() {
+            self.SetState(0, 'Client offline');
+          });
+      
           self.FClient.on('message', function(topic, message) {
-            var payload = message.toString();
-            if (self.FOnMessage) {
-              self.FOnMessage(topic, payload);
+            try {
+              var payload = message ? message.toString() : '';
+              if (self.FOnMessage) self.FOnMessage(topic, payload);
+            } catch(e) {
+              console.error('MQTT message handler error:', e);
             }
           });
     };
     this.Disconnect = function () {
       if (this.FClient != null) {
-        if (this.FClient && this.FClient.connected) {
-          this.FClient['end'](true);
-        };
+        try {
+          if (this.FClient && this.FClient["end"]) {
+            this.FClient["end"](true);
+          }
+        } catch(e) {};
         this.FClient = null;
       };
       this.SetState($mod.TMQTTState.msDisconnected,"Manuell getrennt");
     };
     this.Subscribe = function (ATopic) {
       if (this.FState !== $mod.TMQTTState.msConnected) throw pas.SysUtils.Exception.$create("Create$1",["Nicht verbunden"]);
-      this.FClient.subscribe(ATopic, { qos: 1 });
+      try {
+        this.FClient.subscribe(ATopic, { qos: 0 });
+      } catch(e) {
+        console.error('Subscribe error:', ATopic, e);
+      };
     };
     this.Unsubscribe = function (ATopic) {
       if (this.FState !== $mod.TMQTTState.msConnected) return;
-      this.FClient.unsubscribe(ATopic);
+      try {
+        this.FClient.unsubscribe(ATopic);
+      } catch(e) {};
     };
     this.Publish = function (ATopic, APayload, ARetain, AQOS) {
       if (this.FState !== $mod.TMQTTState.msConnected) throw pas.SysUtils.Exception.$create("Create$1",["Nicht verbunden"]);
-      this.FClient.publish(ATopic, APayload, {
-        retain: ARetain,
-        qos:    AQOS
-      });
+      try {
+        this.FClient.publish(ATopic, APayload, {
+          retain: ARetain,
+          qos:    AQOS
+        });
+      } catch(e) {
+        console.error('Publish error:', ATopic, e);
+      };
     };
   });
 });
